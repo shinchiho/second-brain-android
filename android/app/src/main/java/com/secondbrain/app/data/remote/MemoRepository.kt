@@ -68,7 +68,7 @@ class MemoRepository {
     private val json = SupabaseHttp.json
 
     suspend fun fetchMemos(): List<MemoDto> {
-        val text = client.get("$baseUrl/rest/v1/memos?select=*&order=created_at.desc") {
+        val text = client.get("$baseUrl/rest/v1/sb_memos?select=*&order=created_at.desc") {
             header("apikey", anonKey)
             header("Authorization", "Bearer $anonKey")
         }.bodyAsText()
@@ -76,11 +76,19 @@ class MemoRepository {
     }
 
     suspend fun ingestMemo(req: IngestRequest) {
-        client.post("$baseUrl/functions/v1/ingest-memo") {
+        val payload = buildJsonObject {
+            put("raw_text", req.rawText)
+            req.sourceUrl?.let { put("source_url", it) }
+            req.sharedTitle?.let { put("title", it) }
+            put("category", "미분류")
+            put("ai_summary", "저장됨 (AI 분류 전)")
+        }.toString()
+        client.post("$baseUrl/rest/v1/sb_memos") {
             header("apikey", anonKey)
             header("Authorization", "Bearer $anonKey")
+            header("Prefer", "return=minimal")
             contentType(ContentType.Application.Json)
-            setBody(json.encodeToString(req))
+            setBody(payload)
         }
     }
 
@@ -96,7 +104,7 @@ class MemoRepository {
 
     suspend fun toggleTodo(id: String, done: Boolean) {
         val payload = buildJsonObject { put("is_done", done) }.toString()
-        client.patch("$baseUrl/rest/v1/memos?id=eq.$id") {
+        client.patch("$baseUrl/rest/v1/sb_memos?id=eq.$id") {
             header("apikey", anonKey)
             header("Authorization", "Bearer $anonKey")
             contentType(ContentType.Application.Json)
@@ -106,7 +114,7 @@ class MemoRepository {
 
     suspend fun updateCategory(id: String, category: String) {
         val payload = buildJsonObject { put("category", category) }.toString()
-        client.patch("$baseUrl/rest/v1/memos?id=eq.$id") {
+        client.patch("$baseUrl/rest/v1/sb_memos?id=eq.$id") {
             header("apikey", anonKey)
             header("Authorization", "Bearer $anonKey")
             contentType(ContentType.Application.Json)

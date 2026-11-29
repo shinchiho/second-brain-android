@@ -18,8 +18,8 @@ android {
         versionName = "1.0.0"
 
         // Fill in your Supabase project values in local.properties or buildConfigField below
-        buildConfigField("String", "SUPABASE_URL", "\"https://YOUR_PROJECT.supabase.co\"")
-        buildConfigField("String", "SUPABASE_ANON_KEY", "\"YOUR_SUPABASE_ANON_KEY\"")
+        buildConfigField("String", "SUPABASE_URL", "\"https://ldcmzmmwlhdfcexopqhx.supabase.co\"")
+        buildConfigField("String", "SUPABASE_ANON_KEY", "\"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxkY216bW13bGhkZmNleG9wcWh4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU3NDUyMzEsImV4cCI6MjExMTMyMTIzMX0.CDFml-9u5n9sjgDZ2nUn9x7cqIFFzFZPfCThimRIoa4\"")
     }
 
     buildTypes {

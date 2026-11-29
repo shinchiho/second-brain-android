@@ -19,10 +19,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.secondbrain.app.billing.BillingManager
+import com.secondbrain.app.data.local.AppDatabase
+import com.secondbrain.app.data.local.PendingShareEntity
 import com.secondbrain.app.data.remote.IngestRequest
 import com.secondbrain.app.data.remote.MemoDto
 import com.secondbrain.app.data.remote.MemoRepository
 import com.secondbrain.app.parser.KakaoTxtParser
+import com.secondbrain.app.worker.ShareUploadWorker
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -30,7 +33,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        billingManager = BillingManager(this) { /* sync purchase to Supabase */ }
+        billingManager = BillingManager(this) { }
         billingManager.startConnection()
 
         setContent {
@@ -51,26 +54,71 @@ fun SecondBrainRootScreen(onUpgradeClick: () -> Unit) {
     val scope = rememberCoroutineScope()
     val repo = remember { MemoRepository() }
     val context = LocalContext.current
+    val dao = remember { AppDatabase.getInstance(context).pendingShareDao() }
 
     var selectedTab by remember { mutableIntStateOf(0) }
-    var memos by remember { mutableStateOf<List<MemoDto>>(emptyList()) }
+    var remoteMemos by remember { mutableStateOf<List<MemoDto>>(emptyList()) }
+    var localPending by remember { mutableStateOf<List<PendingShareEntity>>(emptyList()) }
     var inputText by remember { mutableStateOf("") }
     var ragAnswer by remember { mutableStateOf<String?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var selectedCategory by remember { mutableStateOf("전체") }
 
+    suspend fun refreshAll() {
+        localPending = runCatching { dao.getPending() }.getOrDefault(emptyList())
+        runCatching { remoteMemos = repo.fetchMemos() }
+    }
+
+    val memos: List<MemoDto> = remember(localPending, remoteMemos) {
+        val pendingAsDto = localPending.reversed().map { p ->
+            MemoDto(
+                id = "local-${p.id}",
+                rawText = p.rawText,
+                sourceUrl = p.sourceUrl,
+                title = p.sharedTitle ?: p.rawText.take(36),
+                aiSummary = "저장됨 (AI 정리 대기 중)",
+                category = "미분류",
+                tags = listOf("대기중")
+            )
+        }
+        pendingAsDto + remoteMemos
+    }
+
     val txtPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
+                val raw = runCatching {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                }.getOrDefault("")
+                if (raw.isBlank()) {
+                    statusMessage = "파일 내용을 읽지 못했습니다."
+                    return@launch
+                }
                 val parsed = KakaoTxtParser.parseAndMerge(raw)
-                statusMessage = "카톡 대화 ${parsed.size}개 묶음 파싱 완료! (서버 배치 전송 준비됨)"
+                if (parsed.isEmpty()) {
+                    statusMessage = "가져올 대화 내용이 없습니다."
+                    return@launch
+                }
+                parsed.forEach { item ->
+                    dao.insert(
+                        PendingShareEntity(
+                            rawText = item.text,
+                            sourceUrl = item.url,
+                            sharedTitle = "카톡 가져오기",
+                            imageUri = null,
+                            createdAtMillis = item.timestampMillis
+                        )
+                    )
+                }
+                ShareUploadWorker.enqueueWithDebounce(context)
+                refreshAll()
+                statusMessage = "카톡 대화 ${parsed.size}개 묶음 가져오기 완료!"
             }
         }
     }
 
     LaunchedEffect(Unit) {
-        runCatching { memos = repo.fetchMemos() }
+        refreshAll()
     }
 
     Scaffold(
@@ -78,7 +126,10 @@ fun SecondBrainRootScreen(onUpgradeClick: () -> Unit) {
             TopAppBar(
                 title = { Text("세컨드브레인") },
                 actions = {
-                    TextButton(onClick = onUpgradeClick) { Text("Pro 업그레이드") }
+                    IconButton(onClick = { scope.launch { refreshAll() } }) {
+                        Icon(Icons.Default.Refresh, contentDescription = "새로고침")
+                    }
+                    TextButton(onClick = onUpgradeClick) { Text("Pro") }
                 }
             )
         },
@@ -123,11 +174,18 @@ fun SecondBrainRootScreen(onUpgradeClick: () -> Unit) {
                                 val isQuestion = text.endsWith("?") || text.contains("어디") || text.contains("뭐였") || text.contains("찾아")
                                 if (isQuestion) {
                                     runCatching { ragAnswer = repo.searchRag(text).answer }
+                                        .onFailure { statusMessage = "검색 연결 확인 중: ${it.message}" }
                                 } else {
-                                    runCatching {
-                                        repo.ingestMemo(IngestRequest(rawText = text))
-                                        memos = repo.fetchMemos()
-                                    }
+                                    dao.insert(
+                                        PendingShareEntity(
+                                            rawText = text,
+                                            sourceUrl = null,
+                                            sharedTitle = text.take(30),
+                                            imageUri = null
+                                        )
+                                    )
+                                    ShareUploadWorker.enqueueWithDebounce(context)
+                                    refreshAll()
                                 }
                             }
                         }) { Icon(Icons.Default.Send, contentDescription = "전송") }
@@ -153,7 +211,7 @@ fun SecondBrainRootScreen(onUpgradeClick: () -> Unit) {
                                     scope.launch {
                                         runCatching {
                                             repo.toggleTodo(todo.id, checked)
-                                            memos = repo.fetchMemos()
+                                            refreshAll()
                                         }
                                     }
                                 })
@@ -167,7 +225,7 @@ fun SecondBrainRootScreen(onUpgradeClick: () -> Unit) {
                 }
                 3 -> {
                     Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
-                        Button(onClick = { txtPicker.launch(arrayOf("text/plain")) }, modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = { txtPicker.launch(arrayOf("text/plain", "text/*", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
                             Text("카카오톡 대화(.txt) 일괄 가져오기")
                         }
                         Spacer(modifier = Modifier.height(12.dp))
