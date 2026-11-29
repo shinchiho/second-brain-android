@@ -138,6 +138,20 @@ class MemoRepository {
         }
     }
 
+    suspend fun updateText(id: String, rawText: String, title: String) {
+        val payload = buildJsonObject {
+            put("raw_text", rawText)
+            put("title", title)
+            put("ai_summary", rawText.replace("\n", " ").trim().take(90))
+        }.toString()
+        client.patch("$baseUrl/rest/v1/sb_memos?id=eq.$id") {
+            header("apikey", anonKey)
+            header("Authorization", "Bearer $anonKey")
+            contentType(ContentType.Application.Json)
+            setBody(payload)
+        }
+    }
+
     suspend fun deleteMemo(id: String) {
         client.delete("$baseUrl/rest/v1/sb_memos?id=eq.$id") {
             header("apikey", anonKey)
