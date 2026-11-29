@@ -5,7 +5,7 @@
 
     <application
         android:name=".SecondBrainApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.SecondBrain">
@@ -49,6 +49,19 @@
                 android:name="android.service.chooser.chooser_target_service"
                 android:value="androidx.sharetarget.ChooserTargetServiceCompat" />
         </activity>
+
+        <!-- 홈 화면 위젯 -->
+        <receiver
+            android:name=".widget.SecondBrainWidgetProvider"
+            android:exported="true"
+            android:label="세컨드브레인 요약 위젯">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/second_brain_widget_info" />
+        </receiver>
     </application>
 
 </manifest>
