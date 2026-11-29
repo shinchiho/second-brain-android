@@ -16,7 +16,8 @@ object KakaoTxtParser {
     private val urlRegex = Regex("""https?://\S+""")
     private val systemNoise = listOf("사진을 보냈습니다.", "삭제된 메시지입니다.", "동영상을 보냈습니다.", "이모티콘을 보냈습니다.")
 
-    fun parseAndMerge(rawTxt: String): List<KakaoParsedBatchItem> {
+    fun parseAndMerge(rawInput: String): List<KakaoParsedBatchItem> {
+        val rawTxt = extractTextFromEmlIfNeeded(rawInput)
         val rawItems = mutableListOf<KakaoParsedBatchItem>()
         var currentDateStr = "2026-01-01"
 
@@ -67,6 +68,39 @@ object KakaoTxtParser {
         }
         merged.add(acc)
         return merged
+    }
+
+    private fun extractTextFromEmlIfNeeded(raw: String): String {
+        if (!raw.contains("Content-Transfer-Encoding:", ignoreCase = true) && !raw.contains("MIME-Version:", ignoreCase = true)) {
+            return raw
+        }
+        // Extract base64 or plain text parts from .eml
+        val sb = StringBuilder()
+        val lines = raw.lines()
+        var i = 0
+        while (i < lines.size) {
+            val line = lines[i]
+            if (line.startsWith("Content-Transfer-Encoding:", ignoreCase = true)) {
+                val enc = line.substringAfter(":").trim().lowercase()
+                while (i < lines.size && lines[i].isNotBlank()) i++
+                i++ // skip blank line
+                val chunk = StringBuilder()
+                while (i < lines.size && !lines[i].startsWith("--")) {
+                    chunk.append(lines[i]).append("\n")
+                    i++
+                }
+                val decoded = when (enc) {
+                    "base64" -> runCatching {
+                        String(android.util.Base64.decode(chunk.toString().replace("\n", "").trim(), android.util.Base64.DEFAULT), Charsets.UTF_8)
+                    }.getOrDefault("")
+                    else -> chunk.toString()
+                }
+                if (decoded.isNotBlank()) sb.append(decoded).append("\n")
+                continue
+            }
+            i++
+        }
+        return sb.toString().ifBlank { raw }
     }
 
     private fun parseTime(dateYmd: String, amPm: String, hour12: Int, min: Int): Long {

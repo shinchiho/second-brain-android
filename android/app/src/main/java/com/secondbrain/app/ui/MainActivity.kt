@@ -124,7 +124,7 @@ fun SecondBrainRootScreen(onUpgradeClick: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("세컨드브레인") },
+                title = { Text("세컨드브레인 v3") },
                 actions = {
                     IconButton(onClick = { scope.launch { refreshAll() } }) {
                         Icon(Icons.Default.Refresh, contentDescription = "새로고침")
@@ -176,16 +176,23 @@ fun SecondBrainRootScreen(onUpgradeClick: () -> Unit) {
                                     runCatching { ragAnswer = repo.searchRag(text).answer }
                                         .onFailure { statusMessage = "검색 연결 확인 중: ${it.message}" }
                                 } else {
-                                    dao.insert(
-                                        PendingShareEntity(
-                                            rawText = text,
-                                            sourceUrl = null,
-                                            sharedTitle = text.take(30),
-                                            imageUri = null
+                                    runCatching {
+                                        repo.ingestMemo(IngestRequest(rawText = text, sharedTitle = text.take(30)))
+                                        refreshAll()
+                                        statusMessage = "저장 완료!"
+                                    }.onFailure { err ->
+                                        dao.insert(
+                                            PendingShareEntity(
+                                                rawText = text,
+                                                sourceUrl = null,
+                                                sharedTitle = text.take(30),
+                                                imageUri = null
+                                            )
                                         )
-                                    )
-                                    ShareUploadWorker.enqueueWithDebounce(context)
-                                    refreshAll()
+                                        ShareUploadWorker.enqueueWithDebounce(context)
+                                        refreshAll()
+                                        statusMessage = "로컬 임시 저장 (${err.message})"
+                                    }
                                 }
                             }
                         }) { Icon(Icons.Default.Send, contentDescription = "전송") }
