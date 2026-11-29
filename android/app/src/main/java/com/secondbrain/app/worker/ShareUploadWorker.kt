@@ -9,6 +9,8 @@ import androidx.work.WorkerParameters
 import com.secondbrain.app.data.local.AppDatabase
 import com.secondbrain.app.data.remote.IngestRequest
 import com.secondbrain.app.data.remote.MemoRepository
+import com.secondbrain.app.widget.SecondBrainWidgetProvider
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 class ShareUploadWorker(
@@ -44,15 +46,28 @@ class ShareUploadWorker(
                 val combinedText = group.map { it.rawText }.filter { it.isNotBlank() }.joinToString("\n")
                 val firstUrl = group.firstNotNullOfOrNull { it.sourceUrl }
                 val firstTitle = group.firstNotNullOfOrNull { it.sharedTitle }
+                val localPath = group.firstNotNullOfOrNull { it.imageUri }
+                var uploadedImgUrl: String? = null
+                if (!localPath.isNullOrBlank()) {
+                    val f = File(localPath)
+                    if (f.exists()) {
+                        uploadedImgUrl = runCatching { repo.uploadImage(f.readBytes()) }.getOrNull()
+                    }
+                }
                 repo.ingestMemo(
                     IngestRequest(
                         rawText = combinedText,
                         sourceUrl = firstUrl,
-                        sharedTitle = firstTitle
+                        sharedTitle = firstTitle,
+                        imageUrl = uploadedImgUrl
                     )
                 )
                 dao.markUploaded(group.map { it.id })
+                if (!localPath.isNullOrBlank()) {
+                    runCatching { File(localPath).delete() }
+                }
             }
+            SecondBrainWidgetProvider.refreshAllWidgets(applicationContext)
             Result.success()
         } catch (e: Exception) {
             Result.retry()
@@ -62,7 +77,7 @@ class ShareUploadWorker(
     companion object {
         fun enqueueWithDebounce(context: Context) {
             val request = OneTimeWorkRequestBuilder<ShareUploadWorker>()
-                .setInitialDelay(15, TimeUnit.SECONDS)
+                .setInitialDelay(4, TimeUnit.SECONDS)
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(
                 "share_upload_debounce",

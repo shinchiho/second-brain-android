@@ -13,6 +13,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
+import io.ktor.http.isSuccess
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -20,6 +21,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.util.UUID
 
 object SupabaseHttp {
     val json = Json {
@@ -45,14 +47,27 @@ data class MemoDto(
     @SerialName("due_date") val dueDate: String? = null,
     @SerialName("is_done") val isDone: Boolean = false,
     @SerialName("created_at") val createdAt: String = ""
-)
+) {
+    val imageUrl: String?
+        get() = tags.firstOrNull { it.startsWith("img:") }?.removePrefix("img:")
+
+    val colorHex: String?
+        get() = tags.firstOrNull { it.startsWith("color:") }?.removePrefix("color:")
+
+    val isPinnedMeta: Boolean
+        get() = tags.contains("pin:1")
+
+    val displayTags: List<String>
+        get() = tags.filterNot { it.startsWith("img:") || it.startsWith("color:") || it == "pin:1" }
+}
 
 @Serializable
 data class IngestRequest(
     @SerialName("raw_text") val rawText: String,
     @SerialName("source_url") val sourceUrl: String? = null,
     @SerialName("shared_title") val sharedTitle: String? = null,
-    @SerialName("image_base64") val imageBase64: String? = null
+    @SerialName("image_url") val imageUrl: String? = null,
+    val forceCategory: String? = null
 )
 
 @Serializable
@@ -75,16 +90,38 @@ class MemoRepository {
         return json.decodeFromString(text)
     }
 
+    suspend fun uploadImage(jpegBytes: ByteArray): String? {
+        val fileName = "memo_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.jpg"
+        val resp = client.post("$baseUrl/storage/v1/object/sb-images/$fileName") {
+            header("apikey", anonKey)
+            header("Authorization", "Bearer $anonKey")
+            header("x-upsert", "true")
+            contentType(ContentType.Image.JPEG)
+            setBody(jpegBytes)
+        }
+        return if (resp.status.isSuccess()) {
+            "$baseUrl/storage/v1/object/public/sb-images/$fileName"
+        } else {
+            null
+        }
+    }
+
     suspend fun ingestMemo(req: IngestRequest) {
         val classified = RuleClassifier.classify(req.rawText, req.sourceUrl, req.sharedTitle)
+        val finalCat = req.forceCategory ?: classified.category
+        val finalTodo = finalCat == "할 일" || classified.isTodo
+        val finalTags = classified.tags.toMutableList()
+        if (!req.imageUrl.isNullOrBlank()) {
+            finalTags.add("img:${req.imageUrl}")
+        }
         val payload = buildJsonObject {
             put("raw_text", req.rawText)
             req.sourceUrl?.let { put("source_url", it) }
             put("title", classified.title)
             put("ai_summary", classified.summary)
-            put("category", classified.category)
-            put("is_todo", classified.isTodo)
-            put("tags", JsonArray(classified.tags.map { JsonPrimitive(it) }))
+            put("category", finalCat)
+            put("is_todo", finalTodo)
+            put("tags", JsonArray(finalTags.map { JsonPrimitive(it) }))
         }.toString()
         client.post("$baseUrl/rest/v1/sb_memos") {
             header("apikey", anonKey)
@@ -102,7 +139,7 @@ class MemoRepository {
             .filter { it.length >= 2 && it !in listOf("어디", "뭐였", "찾아", "보여줘", "알려줘") }
 
         val matched = if (tokens.isEmpty()) emptyList() else memos.filter { m ->
-            val hay = "${m.title} ${m.rawText} ${m.category} ${m.tags.joinToString(" ")} ${m.sourceUrl}".lowercase()
+            val hay = "${m.title} ${m.rawText} ${m.category} ${m.displayTags.joinToString(" ")} ${m.sourceUrl}".lowercase()
             tokens.any { hay.contains(it) }
         }
 
@@ -129,6 +166,18 @@ class MemoRepository {
         val payload = buildJsonObject {
             put("category", category)
             put("is_todo", category == "할 일")
+        }.toString()
+        client.patch("$baseUrl/rest/v1/sb_memos?id=eq.$id") {
+            header("apikey", anonKey)
+            header("Authorization", "Bearer $anonKey")
+            contentType(ContentType.Application.Json)
+            setBody(payload)
+        }
+    }
+
+    suspend fun updateTags(id: String, tags: List<String>) {
+        val payload = buildJsonObject {
+            put("tags", JsonArray(tags.map { JsonPrimitive(it) }))
         }.toString()
         client.patch("$baseUrl/rest/v1/sb_memos?id=eq.$id") {
             header("apikey", anonKey)

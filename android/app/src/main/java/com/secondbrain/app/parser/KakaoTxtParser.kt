@@ -50,20 +50,25 @@ object KakaoTxtParser {
             rawItems.add(KakaoParsedBatchItem(text = body, url = foundUrl, timestampMillis = tsMillis))
         }
 
-        // Merge consecutive messages within 2 minutes
+        // Merge consecutive messages within 2 minutes, but cap each chunk at ~1200 chars / 25 lines
         if (rawItems.isEmpty()) return emptyList()
         val merged = mutableListOf<KakaoParsedBatchItem>()
         var acc = rawItems.first()
+        var lineCount = 1
         for (i in 1 until rawItems.size) {
             val next = rawItems[i]
-            if (next.timestampMillis - acc.timestampMillis <= 120_000L) {
+            val withinTime = kotlin.math.abs(next.timestampMillis - acc.timestampMillis) <= 120_000L
+            val underSize = acc.text.length + next.text.length <= 1200 && lineCount < 25
+            if (withinTime && underSize) {
                 acc = acc.copy(
                     text = "${acc.text}\n${next.text}",
                     url = acc.url ?: next.url
                 )
+                lineCount++
             } else {
                 merged.add(acc)
                 acc = next
+                lineCount = 1
             }
         }
         merged.add(acc)
