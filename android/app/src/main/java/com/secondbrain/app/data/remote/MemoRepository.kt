@@ -1,30 +1,31 @@
 package com.secondbrain.app.data.remote
 
 import com.secondbrain.app.BuildConfig
-import io.github.jan.tennert.supabase.SupabaseClient
-import io.github.jan.tennert.supabase.auth.Auth
-import io.github.jan.tennert.supabase.createSupabaseClient
-import io.github.jan.tennert.supabase.functions.Functions
-import io.github.jan.tennert.supabase.functions.functions
-import io.github.jan.tennert.supabase.postgrest.Postgrest
-import io.github.jan.tennert.supabase.postgrest.postgrest
-import io.github.jan.tennert.supabase.postgrest.query.Order
-import io.ktor.client.call.body
-import io.ktor.http.Headers
-import io.ktor.http.HttpHeaders
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.patch
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
-object SupabaseClientProvider {
-    val client: SupabaseClient by lazy {
-        createSupabaseClient(
-            supabaseUrl = BuildConfig.SUPABASE_URL,
-            supabaseKey = BuildConfig.SUPABASE_ANON_KEY
-        ) {
-            install(Auth)
-            install(Postgrest)
-            install(Functions)
-        }
+object SupabaseHttp {
+    val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    val client: HttpClient by lazy {
+        HttpClient(OkHttp)
     }
 }
 
@@ -61,39 +62,55 @@ data class RagResponse(
 )
 
 class MemoRepository {
-    private val client = SupabaseClientProvider.client
+    private val baseUrl = BuildConfig.SUPABASE_URL.trimEnd('/')
+    private val anonKey = BuildConfig.SUPABASE_ANON_KEY
+    private val client = SupabaseHttp.client
+    private val json = SupabaseHttp.json
 
-    suspend fun fetchMemos(): List<MemoDto> =
-        client.postgrest["memos"]
-            .select { order("created_at", Order.DESCENDING) }
-            .decodeList()
+    suspend fun fetchMemos(): List<MemoDto> {
+        val text = client.get("$baseUrl/rest/v1/memos?select=*&order=created_at.desc") {
+            header("apikey", anonKey)
+            header("Authorization", "Bearer $anonKey")
+        }.bodyAsText()
+        return json.decodeFromString(text)
+    }
 
     suspend fun ingestMemo(req: IngestRequest) {
-        client.functions.invoke(
-            function = "ingest-memo",
-            body = req,
-            headers = Headers.build { append(HttpHeaders.ContentType, "application/json") }
-        )
+        client.post("$baseUrl/functions/v1/ingest-memo") {
+            header("apikey", anonKey)
+            header("Authorization", "Bearer $anonKey")
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(req))
+        }
     }
 
     suspend fun searchRag(query: String): RagResponse {
-        val res = client.functions.invoke(
-            function = "search-rag",
-            body = RagRequest(query),
-            headers = Headers.build { append(HttpHeaders.ContentType, "application/json") }
-        )
-        return res.body()
+        val text = client.post("$baseUrl/functions/v1/search-rag") {
+            header("apikey", anonKey)
+            header("Authorization", "Bearer $anonKey")
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(RagRequest(query)))
+        }.bodyAsText()
+        return json.decodeFromString(text)
     }
 
     suspend fun toggleTodo(id: String, done: Boolean) {
-        client.postgrest["memos"].update({ set("is_done", done) }) {
-            filter { eq("id", id) }
+        val payload = buildJsonObject { put("is_done", done) }.toString()
+        client.patch("$baseUrl/rest/v1/memos?id=eq.$id") {
+            header("apikey", anonKey)
+            header("Authorization", "Bearer $anonKey")
+            contentType(ContentType.Application.Json)
+            setBody(payload)
         }
     }
 
     suspend fun updateCategory(id: String, category: String) {
-        client.postgrest["memos"].update({ set("category", category) }) {
-            filter { eq("id", id) }
+        val payload = buildJsonObject { put("category", category) }.toString()
+        client.patch("$baseUrl/rest/v1/memos?id=eq.$id") {
+            header("apikey", anonKey)
+            header("Authorization", "Bearer $anonKey")
+            contentType(ContentType.Application.Json)
+            setBody(payload)
         }
     }
 }

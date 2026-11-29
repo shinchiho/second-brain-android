@@ -24,8 +24,9 @@ object KakaoTxtParser {
             val trimmed = line.trim()
             if (trimmed.isEmpty()) continue
 
-            dateDividerRegex.matchEntire(trimmed)?.let { m ->
-                currentDateStr = "%s-%02d-%02d".format(m.groupValues[1], m.groupValues[2].toInt(), m.groupValues[3].toInt())
+            val dateMatch = dateDividerRegex.matchEntire(trimmed)
+            if (dateMatch != null) {
+                currentDateStr = "%s-%02d-%02d".format(dateMatch.groupValues[1], dateMatch.groupValues[2].toInt(), dateMatch.groupValues[3].toInt())
                 continue
             }
 
