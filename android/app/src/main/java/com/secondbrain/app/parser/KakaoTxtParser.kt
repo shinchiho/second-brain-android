@@ -1,0 +1,84 @@
+package com.secondbrain.app.parser
+
+import java.text.SimpleDateFormat
+import java.util.Locale
+
+data class KakaoParsedBatchItem(
+    val text: String,
+    val url: String? = null,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
+object KakaoTxtParser {
+    private val dateDividerRegex = Regex("""^-*\s*(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일.*-*$""")
+    private val pcLineRegex = Regex("""^\[(.+?)]\s*\[(오전|오후)\s*(\d{1,2}):(\d{2})]\s*(.+)$""")
+    private val mobileLineRegex = Regex("""^(\d{4})\.\s*(\d{1,2})\.\s*(\d{1,2})\.\s*(오전|오후)\s*(\d{1,2}):(\d{2}),\s*(.+?)\s*:\s*(.+)$""")
+    private val urlRegex = Regex("""https?://\S+""")
+    private val systemNoise = listOf("사진을 보냈습니다.", "삭제된 메시지입니다.", "동영상을 보냈습니다.", "이모티콘을 보냈습니다.")
+
+    fun parseAndMerge(rawTxt: String): List<KakaoParsedBatchItem> {
+        val rawItems = mutableListOf<KakaoParsedBatchItem>()
+        var currentDateStr = "2026-01-01"
+
+        for (line in rawTxt.lines()) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) continue
+
+            dateDividerRegex.matchEntire(trimmed)?.let { m ->
+                currentDateStr = "%s-%02d-%02d".format(m.groupValues[1], m.groupValues[2].toInt(), m.groupValues[3].toInt())
+                continue
+            }
+
+            var msgText: String? = null
+            var tsMillis = System.currentTimeMillis()
+
+            pcLineRegex.matchEntire(trimmed)?.let { m ->
+                msgText = m.groupValues[5]
+                tsMillis = parseTime(currentDateStr, m.groupValues[2], m.groupValues[3].toInt(), m.groupValues[4].toInt())
+            } ?: mobileLineRegex.matchEntire(trimmed)?.let { m ->
+                val d = "%s-%02d-%02d".format(m.groupValues[1], m.groupValues[2].toInt(), m.groupValues[3].toInt())
+                tsMillis = parseTime(d, m.groupValues[4], m.groupValues[5].toInt(), m.groupValues[6].toInt())
+                msgText = m.groupValues[8]
+            }
+
+            val body = msgText ?: trimmed
+            if (systemNoise.any { body.contains(it) }) continue
+
+            val foundUrl = urlRegex.find(body)?.value
+            rawItems.add(KakaoParsedBatchItem(text = body, url = foundUrl, timestampMillis = tsMillis))
+        }
+
+        // Merge consecutive messages within 2 minutes
+        if (rawItems.isEmpty()) return emptyList()
+        val merged = mutableListOf<KakaoParsedBatchItem>()
+        var acc = rawItems.first()
+        for (i in 1 until rawItems.size) {
+            val next = rawItems[i]
+            if (next.timestampMillis - acc.timestampMillis <= 120_000L) {
+                acc = acc.copy(
+                    text = "${acc.text}\n${next.text}",
+                    url = acc.url ?: next.url
+                )
+            } else {
+                merged.add(acc)
+                acc = next
+            }
+        }
+        merged.add(acc)
+        return merged
+    }
+
+    private fun parseTime(dateYmd: String, amPm: String, hour12: Int, min: Int): Long {
+        val hour24 = when {
+            amPm == "오후" && hour12 < 12 -> hour12 + 12
+            amPm == "오전" && hour12 == 12 -> 0
+            else -> hour12
+        }
+        return try {
+            val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA)
+            fmt.parse("$dateYmd %02d:%02d".format(hour24, min))?.time ?: System.currentTimeMillis()
+        } catch (_: Exception) {
+            System.currentTimeMillis()
+        }
+    }
+}
