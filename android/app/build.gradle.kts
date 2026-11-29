@@ -22,20 +22,7 @@ android {
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxkY216bW13bGhkZmNleG9wcWh4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU3NDUyMzEsImV4cCI6MjExMTMyMTIzMX0.CDFml-9u5n9sjgDZ2nUn9x7cqIFFzFZPfCThimRIoa4\"")
     }
 
-    signingConfigs {
-        getByName("debug") {
-            storeFile = file("fixed-debug.p12")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-            storeType = "PKCS12"
-        }
-    }
-
     buildTypes {
-        debug {
-            signingConfig = signingConfigs.getByName("debug")
-        }
         release {
             isMinifyEnabled = true
             proguardFiles(
