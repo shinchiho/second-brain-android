@@ -11,11 +11,11 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.secondbrain.app"
+        applicationId = "com.secondbrain.app.keep"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 5
+        versionName = "1.5.0"
 
         // Fill in your Supabase project values in local.properties or buildConfigField below
         buildConfigField("String", "SUPABASE_URL", "\"https://ldcmzmmwlhdfcexopqhx.supabase.co\"")
