@@ -115,7 +115,7 @@ private fun formatShortDate(createdAt: String): String {
     return createdAt.substring(5, 16).replace("T", " ")
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun SecondBrainRootScreen(onUpgradeClick: () -> Unit) {
     val scope = rememberCoroutineScope()
